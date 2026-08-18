@@ -1,0 +1,40 @@
+services:
+  # ---- Production: API server + dashboard ----
+  argus:
+    build:
+      context: .
+      target: runtime
+    ports:
+      - "${ARGUS_PORT:-8000}:8000"
+    volumes:
+      - argus-models:/root/.cache/argus/models
+      - argus-logs:/app/logs
+      - argus-watchlist:/root/.cache/argus/watchlist
+    environment:
+      - ARGUS_SOURCE=${ARGUS_SOURCE:-0}
+      - ARGUS_LOG_DIR=/app/logs
+      - ARGUS_WATCHLIST_DIR=/root/.cache/argus/watchlist
+    restart: unless-stopped
+
+  # ---- Development: live window (needs X11 display) ----
+  # docker compose --profile dev run argus-dev
+  argus-dev:
+    build:
+      context: .
+      target: runtime
+    profiles:
+      - dev
+    volumes:
+      - argus-models:/root/.cache/argus/models
+      - argus-watchlist:/root/.cache/argus/watchlist
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+    environment:
+      - DISPLAY=${DISPLAY}
+    network_mode: host
+    entrypoint: ["python", "-m", "argus.detection_pipeline"]
+    command: ["--source", "0"]
+
+volumes:
+  argus-models:
+  argus-logs:
+  argus-watchlist:

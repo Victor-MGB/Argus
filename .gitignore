@@ -1,0 +1,61 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environment
+.venv/
+venv/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+logs/
+*.log
+*.jsonl
+
+# Models (auto-downloaded, ~30MB)
+.cache/
+
+# Watchlist data (contains enrolled face embeddings)
+watchlist/
+
+# Environment effects output
+*_degraded.*
+
+# Quiz / interview prep (not for repo)
+quiz.md
+
+# Temp files
+*.part
+*.tmp
+*.bak
+
+# Test artifacts
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Large files - do not track in git
+wheelhouse/
+test_*.mp4
+test_*.avi
+demo.mp4
+data/classes/
