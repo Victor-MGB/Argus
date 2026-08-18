@@ -3,8 +3,14 @@ services:
     name: argus
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
     startCommand: uvicorn argus.api:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: PYTHON_VERSION
         value: "3.12"
+      - key: ARGUS_MODEL_DIR
+        value: /opt/render/project/.render/cache/argus/models
+      - key: ARGUS_WATCHLIST_DIR
+        value: /opt/render/project/.render/cache/argus/watchlist
+      - key: ARGUS_LOG_DIR
+        value: /opt/render/project/logs

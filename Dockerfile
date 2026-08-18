@@ -8,12 +8,13 @@ FROM python:3.12-slim AS builder
 
 WORKDIR /build
 COPY requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN pip install --no-cache-dir --prefix=/install \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    -r requirements.txt
 
 # ---- Stage 2: runtime ----
 FROM python:3.12-slim AS runtime
 
-ARGuid="ARGUS"
 LABEL maintainer="az" \
       version="1.0.0" \
       description="Argus surveillance pipeline — face detection, embedding, watchlist matching, alerting"
@@ -22,7 +23,7 @@ WORKDIR /app
 
 # System deps for OpenCV headless
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && \
+    apt-get install -y --no-install-recommends libglib2.0-0 && \
     rm -rf /var/lib/apt/lists/*
 
 # Python deps (cached layer)

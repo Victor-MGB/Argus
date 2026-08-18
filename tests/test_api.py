@@ -93,7 +93,7 @@ class TestDashboard:
 
     def test_contains_argus_title(self, client):
         r = client.get("/")
-        assert "ARGUS" in r.text
+        assert "Argus" in r.text
 
 
 # ------------------------------------------------------------------ #

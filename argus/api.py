@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import tempfile
 import threading
@@ -352,6 +353,48 @@ async def verify_face(
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+# --------------------------------------------------------------------------- #
+# Camera management
+# --------------------------------------------------------------------------- #
+
+@app.get("/cameras")
+async def list_cameras() -> List[Dict[str, Any]]:
+    if _camera_manager is None:
+        return []
+    return [
+        {"id": c.id, "source": str(c.source), "name": c.name}
+        for c in _camera_manager.list_cameras()
+    ]
+
+
+@app.post("/cameras")
+async def add_camera(
+    id: str = Form(...),
+    source: str = Form(...),
+    name: str = Form(""),
+) -> Dict[str, Any]:
+    if _camera_manager is None:
+        raise HTTPException(status_code=503, detail="camera manager not available")
+    from .camera_manager import CameraConfig
+    try:
+        config = CameraConfig(id=id, source=source, name=name)
+        _camera_manager.add_camera(config)
+    except KeyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {"ok": True, "camera": {"id": id, "source": source, "name": name}}
+
+
+@app.delete("/cameras/{camera_id}")
+async def remove_camera(camera_id: str) -> Dict[str, Any]:
+    if _camera_manager is None:
+        raise HTTPException(status_code=503, detail="camera manager not available")
+    try:
+        _camera_manager.remove_camera(camera_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"ok": True, "removed": camera_id}
 
 
 # --------------------------------------------------------------------------- #
