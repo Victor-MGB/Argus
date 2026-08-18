@@ -431,7 +431,7 @@ setInterval(function(){
     var bar=document.getElementById('p-bar');
     if(bar&&bar.style.width!=='0%')bar.style.width=pct+'%';
   }).catch(function(){});
-},3000);
+},5000);
 
 /* ========================================
    MODE SWITCHING (Upload vs Camera)
@@ -652,7 +652,7 @@ function loadLogs(){
 function toggleAuto(){
   var b=document.getElementById('auto-btn');
   if(_auto){clearInterval(_auto);_auto=null;b.textContent='Auto: off';return}
-  b.textContent='Auto: on';loadLogs();_auto=setInterval(loadLogs,3000);
+  b.textContent='Auto: on';loadLogs();_auto=setInterval(loadLogs,8000);
 }
 
 /* ========================================
@@ -739,7 +739,7 @@ function doStats(){
       k.forEach(function(n){var v=st[n];h+='<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px solid #f0f0f0"><span>'+n+'</span><span>'+(v.mean_ms||0).toFixed(1)+'ms</span></div>'});
       ll.innerHTML=h;
     }).catch(function(){});
-  },2000);
+  },5000);
 
   setInterval(function(){
     fetch('/logs?limit=20').then(function(r){return r.json()}).then(function(evts){
@@ -756,7 +756,7 @@ function doStats(){
       });
       ll.innerHTML=h;
     }).catch(function(){});
-  },5000);
+  },8000);
 })();
 </script>
 </body>
