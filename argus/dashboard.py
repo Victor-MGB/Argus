@@ -412,6 +412,8 @@ function uploadVideo(file){
       document.getElementById('feed').style.display='block';
       document.getElementById('upload-area').querySelector('.upload-zone').style.display='none';
       document.getElementById('overlay').style.display='block';
+      /* reconnect WebSocket now that pipeline exists */
+      window._argusReconnect();
     })
     .catch(function(e){
       document.getElementById('p-res').textContent='Upload failed: '+e;
@@ -706,14 +708,25 @@ function doStats(){
 (function(){
   var feed=document.getElementById('feed'),ov=document.getElementById('overlay'),
       st=document.getElementById('conn'),rc=document.getElementById('reconnecting'),
-      ws,rd=500;
+      ws,rd=500,_noPipeline=false;
   function connect(){
+    if(_noPipeline)return;
     var pr=location.protocol==='https:'?'wss':'ws';
     ws=new WebSocket(pr+'://'+location.host+'/ws/stream');
     ws.onopen=function(){st.textContent='connected';st.className='conn on';rc.className='';rd=500};
     ws.onmessage=function(e){
       var m=JSON.parse(e.data);
+      if(m.error){
+        _noPipeline=true;
+        st.textContent='no pipeline';
+        st.className='conn off';
+        ov.style.display='block';
+        ov.innerHTML='<div style="text-align:center;color:#aaa;padding:20px"><div style="font-size:14px;margin-bottom:8px">'+m.error+'</div><div style="font-size:12px">Upload a video or use camera mode to start detection.</div></div>';
+        ws.close();
+        return;
+      }
       feed.src='data:image/jpeg;base64,'+m.image;
+      feed.style.display='block';
       var n=m.detections.length,mt=m.detections.filter(function(d){return d.match_label}).length;
       var threat=m.threat_level||'none';
       var threatBadge=threat!=='none'?'<span style="background:'+
@@ -721,9 +734,14 @@ function doStats(){
         ';color:#fff;padding:2px 6px;border-radius:2px;font-size:11px;margin-left:6px">'+threat.toUpperCase()+'</span>':'';
       ov.innerHTML=m.fps+' FPS | '+n+' detection'+(n!==1?'s':'')+(mt?' | '+mt+' matched':'')+threatBadge;
     };
-    ws.onclose=function(){st.textContent='disconnected';st.className='conn off';rc.className='show';setTimeout(function(){rd=Math.min(rd*1.5,5000);connect()},rd)};
+    ws.onclose=function(){
+      if(_noPipeline)return;
+      st.textContent='disconnected';st.className='conn off';rc.className='show';
+      setTimeout(function(){rd=Math.min(rd*1.5,5000);connect()},rd);
+    };
     ws.onerror=function(){ws.close()};
   }
+  window._argusReconnect=function(){_noPipeline=false;connect()};
   connect();
 
   setInterval(function(){

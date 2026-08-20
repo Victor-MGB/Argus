@@ -45,6 +45,37 @@ log = logging.getLogger(__name__)
 
 app = FastAPI(title="Argus", version="1.0.0")
 
+
+@app.on_event("startup")
+async def _auto_init_pipeline() -> None:
+    """Create a default pipeline when launched bare (e.g. ``uvicorn argus.api:app``)."""
+    global _pipeline, _stats
+    if _pipeline is not None:
+        return
+    import os
+    source = os.environ.get("ARGUS_SOURCE", "0")
+    try:
+        from .detection_pipeline import DetectionPipeline
+        from .frame_acquisition import FrameAcquisition
+        src = int(source) if source.isdigit() else source
+        acq = FrameAcquisition(src)
+        acq.start()
+        import time as _time
+        for _ in range(10):
+            if acq.is_open:
+                break
+            await asyncio.sleep(0.1)
+        if not acq.is_open:
+            acq.stop()
+            log.info("no video source available (%s) — upload a video or use camera mode", source)
+            return
+        pipeline = DetectionPipeline.standard(acq, imgsz=320, conf=0.25)
+        _pipeline = pipeline
+        _stats = pipeline.stats
+        log.info("auto-initialized pipeline with source %s", source)
+    except Exception as exc:
+        log.info("could not auto-initialize pipeline: %s — upload a video or use camera mode", exc)
+
 # Mutable shared state
 _pipeline: Optional[Any] = None
 _stats: Optional[PipelineStats] = None
@@ -417,9 +448,15 @@ async def ws_stream(ws: WebSocket) -> None:
     await ws.accept()
     try:
         while True:
-            if _pipeline is None or _pipeline.acquisition is None:
-                await asyncio.sleep(1.0)
-                continue
+            if _pipeline is None:
+                await ws.send_json({"error": "no pipeline — upload a video or start camera to begin"})
+                await ws.close(code=1000, reason="no pipeline configured")
+                return
+
+            if _pipeline.acquisition is None:
+                await ws.send_json({"error": "no video source configured"})
+                await ws.close(code=1000, reason="no video source")
+                return
 
             frame = _pipeline.acquisition.latest()
             if frame is None:
