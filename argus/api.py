@@ -443,6 +443,14 @@ async def get_alerts(limit: int = 50) -> List[Dict[str, Any]]:
 # WebSocket live stream
 # --------------------------------------------------------------------------- #
 
+def _process_frame_sync(frame: Any) -> tuple:
+    """Run pipeline process + annotate + encode in a thread to avoid blocking."""
+    detections = _pipeline.process(frame)
+    annotated = _pipeline.annotate(frame.copy(), detections)
+    ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 70])
+    return detections, ok, buf
+
+
 @app.websocket("/ws/stream")
 async def ws_stream(ws: WebSocket) -> None:
     await ws.accept()
@@ -463,9 +471,7 @@ async def ws_stream(ws: WebSocket) -> None:
                 await asyncio.sleep(0.1)
                 continue
 
-            detections = _pipeline.process(frame)
-            annotated = _pipeline.annotate(frame.copy(), detections)
-            ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            detections, ok, buf = await asyncio.to_thread(_process_frame_sync, frame)
             if not ok:
                 await asyncio.sleep(0.1)
                 continue
