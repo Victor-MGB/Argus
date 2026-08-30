@@ -1,8 +1,8 @@
 # Argus
 
-Real-time surveillance camera pipeline with face detection, embedding, watchlist matching, structured logging, and alerting. Wraps YuNet (face detection), YOLOv8n (object detection), and ArcFace (face embeddings) into a single-threaded, instrumented pipeline exposed via a FastAPI layer with a live monitoring dashboard.
+Real-time surveillance camera pipeline with face detection, embedding, watchlist matching, object tracking, behaviour analytics (loitering, footfall, occupancy), structured logging, and notification alerting. Wraps YuNet (face detection), YOLOv8n (object detection), and ArcFace (face embeddings) into a single-threaded, instrumented pipeline exposed via a FastAPI layer with a live monitoring dashboard.
 
-**Version 1.0.0** | 156 tests passing
+**Version 1.1.0** | 209 tests passing
 
 ---
 
@@ -22,6 +22,8 @@ Real-time surveillance camera pipeline with face detection, embedding, watchlist
 │   POST /cameras   Add camera                                         │
 │   DELETE /cameras/{id}  Remove camera                                │
 │   GET /alerts     Recent alert events                                │
+│   GET /behaviour, POST /behaviour/config,/defaults,/reset            │
+│   GET /notifications, POST /notifications/read,(/read-all)           │
 ├─────────────────────────────────────────────────────────────────────┤
 │                    CameraManager  (camera_manager.py)                │
 │   ┌──────────┐    ┌──────────┐    ┌──────────┐                     │
@@ -52,6 +54,12 @@ Real-time surveillance camera pipeline with face detection, embedding, watchlist
 │   │  PipelineStats    DetectionLogger          │                    │
 │   │  (p50/p95/p99)    (JSONL/CSV)             │                    │
 │   └────────────────────────────────────────────┘                    │
+│                │                                                      │
+│   ┌────────────▼────────────┐       ┌───────────────────────────┐     │
+│   │       SORTTracker       │       │   BehaviourAnalytics      │     │
+│   │   (tracker.py)          │──────▶│   loitering, dwell,       │     │
+│   │   stable IDs per target │       │   footfall, occupancy     │     │
+│   └─────────────────────────┘       └────────────┬──────────────┘     │
 ├─────────────────────────────────────────────────────────────────────┤
 │                    AlertManager  (alerts.py)                         │
 │   AlertRule triggers:                                               │
@@ -60,6 +68,9 @@ Real-time surveillance camera pipeline with face detection, embedding, watchlist
 │     IN_ZONE    — detection bbox centre inside a defined Zone         │
 │   Actions: console log / webhook POST / file append                  │
 │   Cooldown debounce suppresses alert storms                          │
+├─────────────────────────────────────────────────────────────────────┤
+│                     NotificationStore  (notifications.py)            │
+│   Alerts + behaviour events → dashboard bell icon (GET /notifications)│
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -77,11 +88,12 @@ This pipeline implements and validates the following D-SPARTA (Distributed Smart
 | **Feature Extraction — Object Detection** | `object_detection.py` | YOLOv8n detects persons, animals, and objects with COCO class mapping. | ✅ |
 | **Feature Extraction — Face Embedding** | `face_embedding.py` | ArcFace (MobileFaceNet, 512-D) extracts L2-normalised face embeddings via ONNX Runtime. | ✅ |
 | **Template Generation** | `watchlist.py` | Embeddings enrolled as `.npz` files with `index.json`. Cosine similarity matching with configurable threshold. | ✅ |
-| **Alert / Notification** | `alerts.py` | Rule-based alerting: matched faces, unmatched faces, zone intrusion. Console/webhook/file actions with cooldown. | ✅ |
+| **Alert / Notification** | `alerts.py`, `notifications.py` | Rule-based alerting: matched faces, unmatched faces, zone intrusion. Wired into an in-memory `NotificationStore` that powers the dashboard bell. | ✅ |
+| **Tracking & Behaviour** | `tracker.py`, `behaviour.py` | SORT-style IoU tracking with stable IDs; loitering/dwell analytics, line-crossing footfall and occupancy estimates. | ✅ |
 | **Logging / Persistence** | `detection_logger.py` | Structured JSONL and CSV logging of every detection event (bbox, confidence, embedding, match). | ✅ |
 | **Performance Monitoring** | `pipeline_stats.py` | Rolling-window latency tracking (mean/p50/p95/p99) per stage, FPS, skip rate. | ✅ |
 
-**Stages NOT implemented** (future work): tracking (SORT/DeepSORT), distributed messaging (Kafka/MQTT), cloud ingestion, dashboard aggregation across nodes.
+**Stages NOT implemented** (future work): distributed messaging (Kafka/MQTT), cloud ingestion, dashboard aggregation across nodes.
 
 ---
 
@@ -95,7 +107,7 @@ git clone <repo-url> && cd Argus
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# Run tests (156 tests)
+# Run tests (209 tests)
 pytest tests/ -v
 ```
 
@@ -126,6 +138,8 @@ python serve.py \
   --target-fps 2 \
   --watchlist-dir watchlist/ \
   --log-file logs/detections.jsonl \
+  --loiter-zone 160,150,480,430 \
+  --cross-line 320,0,320,576 \
   --port 8000
 ```
 
@@ -185,10 +199,21 @@ Once the server is running, open **http://localhost:8000** and try each tab:
 - Shows mean, p50, p95, p99 latency for each stage (face detect, object detect, embed, match)
 - Displays uptime, FPS, and frame skip rate
 
+### Tab 6: BEHAVIOUR (Tracking + Loitering + Footfall)
+- **SORT tracking** keeps a stable ID on every face/object, so the same person is a single track
+- **Loitering** fires when a track dwells inside a configured zone longer than the dwell threshold
+- **Footfall/occupancy** counts tracks crossing a configured line (in vs out) and estimates current occupancy
+- Buttons: **Load Default Zones/Line** (central dwell zone + mid-frame door line), **Reset Counters**
+- The bell icon (top-right) collects every alert — watchlist matches, zone alerts, loitering and crossing events — with mark-as-read support
+
 ### What to Test
 
 | Test | How |
 |---|---|
+| **Tracking** | Play the traffic video → each car/person keeps a stable `#track_id` as it moves |
+| **Loitering** | Load defaults, leave a person in the central zone → a loitering notification appears in the bell |
+| **Footfall** | Watch occupancy rise/fall as tracks cross the mid-frame door line |
+| **Notifications** | Bell icon turns red with unread count; open it, view details, mark read |
 | **Object detection** | Play the traffic video → cars, people, bags get bounding boxes |
 | **Face detection** | Point webcam at a face → blue bounding box with confidence score |
 | **Face enrollment** | Go to ENROLL FACE tab → upload photo + name → return to LIVE tab |
@@ -216,6 +241,10 @@ Options:
   --log-file PATH          Structured detection log (JSONL or CSV)
   --perf-log PATH          Per-frame performance log (JSONL)
   --match-threshold FLOAT  Cosine similarity threshold [default: 0.4]
+  --no-tracking            Disable SORT tracking + behaviour analytics
+  --loiter-zone X1,Y1,X2,Y2  Pixel bbox to watch for loitering
+  --cross-line X1,Y1,X2,Y2  Pixel endpoints of a footfall line
+  --dwell-threshold FLOAT  Seconds inside a zone before loitering fires [default: 5.0]
   --host HOST              API server host [default: 0.0.0.0]
   --port PORT              API server port [default: 8000]
 ```
@@ -313,9 +342,75 @@ Connects and receives JSON messages at ~5 FPS:
 {
   "image": "<base64-encoded JPEG>",
   "detections": [...],
-  "fps": 0.9
+  "fps": 0.9,
+  "behaviour": {
+    "tracks": 4,
+    "occupancy": 2,
+    "footfall_in": 5,
+    "footfall_out": 3,
+    "active_loiterers": 1,
+    "events": [...]
+  }
 }
 ```
+Note: the image is annotated with track IDs and, when analytics are on, the
+loitering zones and crossing lines are drawn on top.
+
+### `GET /behaviour`
+Live behaviour summary: configured zones/lines, footfall by line, active
+loiterers and recent events.
+```json
+{
+  "enabled": true,
+  "dwell_threshold_s": 5.0,
+  "active_loiterers": 1,
+  "total_footfall_in": 5,
+  "total_footfall_out": 3,
+  "zones": [{"name": "lobby", "bbox": [0.25, 0.25, 0.75, 0.75]}],
+  "lines": [{"name": "door", "p1": [0.5, 0.05], "p2": [0.5, 0.95], "inside_side": -1}],
+  "footfall": {"door": {"in": 5, "out": 3, "occupancy": 2}},
+  "recent_events": []
+}
+```
+
+### `POST /behaviour/config`
+Set dwell zones and crossing lines (pixel coords unless `"normalized": true`):
+```bash
+curl -X POST http://localhost:8000/behaviour/config \
+  -H "Content-Type: application/json" \
+  -d '{"normalized": true,
+       "dwell_threshold_s": 5.0,
+       "zones": [{"name": "lobby", "bbox": [0.25, 0.25, 0.75, 0.75]}],
+       "lines": [{"name": "door", "p1": [0.5, 0.05], "p2": [0.5, 0.95], "inside_side": -1}]}'
+```
+
+### `POST /behaviour/defaults`
+Preload a central dwell zone + mid-frame crossing line (demo helper).
+
+### `POST /behaviour/reset`
+Reset counters, tracks and zone/line crossing state.
+
+### `GET /notifications?limit=30`
+Dashboard notification centre (watchlist alerts, zone alerts, loitering, crossings):
+```json
+{
+  "items": [{"id": "1788052643907-3", "ts": 1788052643.9, "kind": "behaviour",
+             "title": "Loitering · lobby", "message": "track #7 (person) in 'lobby' for 12s",
+             "severity": "medium", "unread": true}],
+  "unread": 2
+}
+```
+
+### `POST /notifications/read`
+Mark specific notifications as read:
+```bash
+curl -X POST http://localhost:8000/notifications/read \
+  -H "Content-Type: application/json" \
+  -d '{"ids": ["1788052643907-3"]}'
+```
+
+### `POST /notifications/read-all`
+Mark all notifications as read.
 
 ---
 
@@ -333,6 +428,9 @@ Connects and receives JSON messages at ~5 FPS:
 | `detection_logger.py` | `DetectionLogger`, `DetectionRecord` | Structured JSONL/CSV logging |
 | `pipeline_stats.py` | `PipelineStats`, `PerfLogger`, `StageStats` | Rolling-window latency analytics |
 | `alerts.py` | `AlertManager`, `AlertRule`, `Zone` | Rule-based alerting with cooldown |
+| `tracker.py` | `SORTTracker`, `Track` | IoU-based multi-object tracking with stable IDs |
+| `behaviour.py` | `BehaviourAnalytics`, `CrossingLine`, `BehaviourEvent` | Loitering, dwell, line-crossing footfall, occupancy |
+| `notifications.py` | `NotificationStore` | In-memory notification centre for the dashboard bell |
 | `camera_manager.py` | `CameraManager`, `CameraConfig` | Multi-camera orchestration |
 | `api.py` | `app` (FastAPI) | REST API + WebSocket live stream |
 | `dashboard.py` | `dashboard_html()` | Self-contained HTML monitoring UI |

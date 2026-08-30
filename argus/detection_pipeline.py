@@ -42,6 +42,7 @@ from .face_detection import FaceDetector
 from .frame_acquisition import FrameAcquisition, Source
 from .object_detection import ObjectDetector
 from .pipeline_stats import PipelineStats, PerfLogger
+from .tracker import SORTTracker, Track, attach_track_ids
 
 DEFAULT_MAX_FPS = {"yolov8n": 5.0}  # others run every frame
 
@@ -69,6 +70,12 @@ class DetectionPipeline:
         Optional per-frame performance JSONL logger.
     target_fps
         If set, the pipeline skips frames when it cannot keep up.
+    tracker
+        Optional :class:`~argus.tracker.SORTTracker`. When provided, detections
+        carry ``track_id`` values and ``self.tracks`` is refreshed per frame.
+    behaviour
+        Optional :class:`~argus.behaviour.BehaviourAnalytics`. When provided,
+        tracked objects are evaluated for loitering / line crossing each frame.
     """
 
     def __init__(
@@ -81,6 +88,8 @@ class DetectionPipeline:
         detection_logger: Optional["DetectionLogger"] = None,
         perf_logger: Optional[PerfLogger] = None,
         target_fps: Optional[float] = None,
+        tracker: Optional[SORTTracker] = None,
+        behaviour: Optional[Any] = None,
     ) -> None:
         self.acquisition = acquisition
         self.detectors: List[Detector] = list(detectors) if detectors else []
@@ -93,6 +102,8 @@ class DetectionPipeline:
         self.detection_logger = detection_logger
         self.perf_logger = perf_logger
         self.target_fps = target_fps
+        self.tracker = tracker
+        self.behaviour = behaviour
 
         self._last_run: Dict[str, float] = {}
         self._results: Dict[str, List[Detection]] = {
@@ -105,6 +116,8 @@ class DetectionPipeline:
         self.stats = PipelineStats()
         self._last_threat_level: str = "none"
         self._last_threat_reason: str = ""
+        self._tracks: List[Track] = []
+        self._behaviour_events: List[Any] = []
 
     @classmethod
     def standard(
@@ -122,6 +135,8 @@ class DetectionPipeline:
         detection_logger: Optional["DetectionLogger"] = None,
         perf_logger: Optional[PerfLogger] = None,
         target_fps: Optional[float] = None,
+        tracker: Optional[SORTTracker] = None,
+        behaviour: Optional[Any] = None,
     ) -> "DetectionPipeline":
         """Build a pipeline with the default FaceDetector + ObjectDetector.
 
@@ -154,6 +169,8 @@ class DetectionPipeline:
             detection_logger=detection_logger,
             perf_logger=perf_logger,
             target_fps=target_fps,
+            tracker=tracker,
+            behaviour=behaviour,
         )
 
     # ------------------------------------------------------------------ #
@@ -187,6 +204,23 @@ class DetectionPipeline:
         t_emb = time.time()
         combined = self._enrich_faces(frame, combined)
         self.stats.record("embed", time.time() - t_emb)
+
+        # Track + behaviour analytics over the current frame's detections.
+        t_track = time.time()
+        if self.tracker is not None:
+            self._tracks = self.tracker.update(combined)
+            combined = attach_track_ids(combined, self._tracks)
+            self.stats.record("track", time.time() - t_track)
+            self._behaviour_events = []
+            if self.behaviour is not None:
+                t_beh = time.time()
+                self._behaviour_events = self.behaviour.update(
+                    self._tracks, (frame.shape[1], frame.shape[0])
+                )
+                self.stats.record("behaviour", time.time() - t_beh)
+        else:
+            self._tracks = []
+            self._behaviour_events = []
 
         # Assess threat level
         threat_level, threat_reason = assess_threat(combined)
@@ -222,6 +256,24 @@ class DetectionPipeline:
         if detections is None:
             detections = self.latest_detections()
         return draw_detections(frame, detections, copy=False)
+
+    @property
+    def tracks(self) -> List[Track]:
+        """Most recent set of tracked objects (from the last processed frame)."""
+        return list(self._tracks)
+
+    @property
+    def behaviour_events(self) -> List[Any]:
+        """Behaviour events emitted by the most recent processed frame."""
+        return list(self._behaviour_events)
+
+    def draw_behaviour_overlay(self, frame: Frame) -> Frame:
+        """Draw configured dwell zones + crossing lines onto ``frame``."""
+        if self.behaviour is None:
+            return frame
+        from .behaviour import draw_zones_lines
+        draw_zones_lines(frame, self.behaviour.dwell_zones, self.behaviour.lines)
+        return frame
 
     @property
     def detector_fps(self) -> Dict[str, float]:
@@ -425,6 +477,23 @@ class DetectionPipeline:
             cv2.FONT_HERSHEY_SIMPLEX, 0.50, (0, 255, 0), 1, cv2.LINE_AA,
         )
 
+        # ---- line 4: tracking + behaviour ----
+        if self.tracker is not None:
+            bhv_parts = [f"tracks:{len(self._tracks)}"]
+            if self.behaviour is not None:
+                try:
+                    fb = self.behaviour.footfall()
+                    bhv_parts.append(f"occ:{fb['occupancy']}  in:{fb['in']}  out:{fb['out']}")
+                    if self.behaviour.active_loiterers():
+                        bhv_parts.append(f"loiter:{self.behaviour.active_loiterers()}")
+                except Exception:
+                    pass
+            line4 = "  ".join(bhv_parts)
+            cv2.putText(
+                frame, line4, (10, 84),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 180, 80), 1, cv2.LINE_AA,
+            )
+
 
 def main() -> None:
     """CLI demo: python -m argus.detection_pipeline [--source 0] ..."""
@@ -452,6 +521,14 @@ def main() -> None:
                         help="path for per-frame performance log (JSONL)")
     parser.add_argument("--match-threshold", type=float, default=0.4,
                         help="cosine similarity threshold for watchlist matches")
+    parser.add_argument("--tracking", action="store_true",
+                        help="enable SORT tracking + behaviour analytics")
+    parser.add_argument("--loiter-zone", default=None,
+                        help="pixel bbox x1,y1,x2,y2 to watch for loitering")
+    parser.add_argument("--cross-line", default=None,
+                        help="pixel endpoints x1,y1,x2,y2 to count crossings")
+    parser.add_argument("--dwell-threshold", type=float, default=5.0,
+                        help="seconds inside a zone before loitering fires")
     parser.add_argument("--api", action="store_true",
                         help="launch FastAPI server instead of live window")
     parser.add_argument("--host", default="0.0.0.0",
@@ -505,7 +582,31 @@ def main() -> None:
         )
         if args.max_object_fps is not None:
             pipeline.max_fps["yolov8n"] = args.max_object_fps
+        if args.tracking:
+            _enable_tracking(pipeline, acq, args)
         pipeline.run(duration=args.duration)
+
+
+def _enable_tracking(pipeline: "DetectionPipeline", acq: FrameAcquisition, args) -> None:
+    """Attach a SORT tracker + behaviour analytics to ``pipeline`` (CLI helper)."""
+    from .alerts import Zone
+    from .behaviour import BehaviourAnalytics, CrossingLine
+    from .tracker import SORTTracker
+
+    pipeline.tracker = SORTTracker()
+    behaviour = BehaviourAnalytics(dwell_threshold_s=args.dwell_threshold)
+
+    w, h = acq.resolution()
+    if w and h:
+        if args.loiter_zone:
+            x1, y1, x2, y2 = [float(v) for v in args.loiter_zone.split(",")]
+            behaviour.add_zone(Zone.from_pixels((x1, y1, x2, y2), (w, h), name="zone"))
+        if args.cross_line:
+            x1, y1, x2, y2 = [float(v) for v in args.cross_line.split(",")]
+            behaviour.add_line(CrossingLine(
+                p1=(x1 / w, y1 / h), p2=(x2 / w, y2 / h), name="line",
+            ))
+    pipeline.behaviour = behaviour
 
 
 if __name__ == "__main__":

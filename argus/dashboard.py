@@ -101,6 +101,24 @@ input[type=file]{font-size:12px;margin-bottom:10px}
 .tag.animal{background:#fff3e0;color:#e65100}
 .no{color:#bbb;font-style:italic;font-size:12px}
 
+/* notifications (bell) */
+.notif{position:relative;display:flex;align-items:center}
+.notif .bell{font-size:18px;cursor:pointer;padding:6px;border-radius:4px;user-select:none}
+.notif .bell:hover{background:#f0f0f0}
+.notif .badge{position:absolute;top:-2px;right:-4px;background:#c55;color:#fff;font-size:10px;font-weight:700;border-radius:8px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 4px}
+.notif-panel{display:none;position:absolute;right:0;top:34px;width:340px;max-height:420px;background:#fff;border:1px solid #ddd;border-radius:4px;box-shadow:0 4px 16px rgba(0,0,0,.12);z-index:1000;flex-direction:column}
+.notif-panel.open{display:flex}
+.notif-head{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid #eee;font-weight:600;font-size:13px}
+.notif-list{overflow-y:auto;max-height:360px}
+.notif-item{padding:9px 12px;border-bottom:1px solid #f4f4f4;font-size:12px;line-height:1.4}
+.notif-item.unread{background:#fef7f7}
+.notif-item .t{color:#999;font-size:10px}
+.notif-item .sev{display:inline-block;padding:1px 6px;border-radius:2px;font-size:9px;font-weight:700;margin-right:4px}
+.notif-item .sev.high{background:#c62828;color:#fff}
+.notif-item .sev.medium{background:#fb8c00;color:#fff}
+.notif-item .sev.info{background:#1565c0;color:#fff}
+.notif-empty{color:#bbb;font-style:italic;font-size:12px;padding:16px 12px;text-align:center}
+
 .prev{max-width:100%;max-height:280px;border-radius:3px;margin:8px 0;display:none;border:1px solid #ddd}
 
 #reconnecting{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:999;align-items:center;justify-content:center;flex-direction:column;color:#fff}
@@ -113,7 +131,19 @@ input[type=file]{font-size:12px;margin-bottom:10px}
 
 <div class="header">
   <h1>Argus</h1>
-  <span class="conn" id="conn">connecting...</span>
+  <div style="display:flex;align-items:center;gap:16px">
+    <span class="conn" id="conn">connecting...</span>
+    <div class="notif">
+      <span class="bell" id="bell" onclick="toggleNotifs(event)" title="Notifications">&#128276;<span class="badge" id="notif-badge" style="display:none">0</span></span>
+      <div class="notif-panel" id="notif-panel">
+        <div class="notif-head">
+          <span>Notifications</span>
+          <button class="btn" onclick="markNotifsRead()" style="font-size:11px;padding:2px 8px">Mark all read</button>
+        </div>
+        <div class="notif-list" id="notif-list"><div class="notif-empty">No notifications</div></div>
+      </div>
+    </div>
+  </div>
 </div>
 <div class="tabs">
   <div class="tab active" onclick="go('live')">Live</div>
@@ -121,6 +151,7 @@ input[type=file]{font-size:12px;margin-bottom:10px}
   <div class="tab" onclick="go('face')">Enroll Face</div>
   <div class="tab" onclick="go('logs')">Logs</div>
   <div class="tab" onclick="go('health')">Health</div>
+  <div class="tab" onclick="go('behaviour')">Behaviour</div>
 </div>
 
 <div class="main">
@@ -182,6 +213,15 @@ input[type=file]{font-size:12px;margin-bottom:10px}
           <div class="stat"><div class="k">Uptime</div><div class="v" id="s-uptime">--</div></div>
           <div class="stat"><div class="k">Frames</div><div class="v" id="s-frames">--</div></div>
           <div class="stat"><div class="k">Skip</div><div class="v" id="s-skip">--</div></div>
+        </div>
+      </div>
+      <div class="sec">
+        <h3>Behaviour</h3>
+        <div class="stat-row">
+          <div class="stat"><div class="k">Tracks</div><div class="v" id="s-tracks">--</div></div>
+          <div class="stat"><div class="k">Occupancy</div><div class="v" id="s-occ">--</div></div>
+          <div class="stat"><div class="k">Footfall In/Out</div><div class="v" id="s-foot">--</div></div>
+          <div class="stat"><div class="k">Loitering</div><div class="v" id="s-loiter">--</div></div>
         </div>
       </div>
       <div class="sec">
@@ -328,6 +368,12 @@ curl -X POST http://localhost:8000/upload -F "file=@video.mp4"
 <span class="info"># Enroll a face</span>
 curl -X POST http://localhost:8000/verify-face -F "file=@face.jpg" -F "label=Alice"
 
+<span class="info"># Behaviour summary (loitering / footfall / occupancy)</span>
+curl http://localhost:8000/behaviour
+
+<span class="info"># Dashboard notifications</span>
+curl http://localhost:8000/notifications
+
 <span class="info"># Check health</span>
 curl http://localhost:8000/health
 
@@ -335,6 +381,39 @@ curl http://localhost:8000/health
 curl http://localhost:8000/stats
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- BEHAVIOUR -->
+<div class="pane" id="p-behaviour">
+  <div class="two">
+    <div class="two-l">
+      <h2 style="font-size:15px;margin-bottom:10px">Behaviour Analytics</h2>
+      <p style="font-size:12px;color:#888;margin-bottom:14px">Loitering, line-crossing footfall and occupancy derived from tracked objects.</p>
+
+      <button class="btn primary" onclick="loadBehaviour()" style="margin-bottom:8px">Refresh</button>
+      <button class="btn green" onclick="setBehaviourDefaults()" style="margin-bottom:8px">Load Default Zones/Line</button>
+      <button class="btn red" onclick="resetBehaviour()" style="margin-bottom:8px">Reset Counters</button>
+
+      <div class="stat-row" style="margin-top:10px">
+        <div class="stat"><div class="k">Occupancy</div><div class="v" id="b-occ">--</div></div>
+        <div class="stat"><div class="k">Footfall In / Out</div><div class="v" id="b-foot">--</div></div>
+        <div class="stat"><div class="k">Loitering</div><div class="v" id="b-loiter">--</div></div>
+        <div class="stat"><div class="k">Dwell Threshold</div><div class="v" id="b-dwell">--</div></div>
+      </div>
+
+      <div id="bhv-out" class="out" style="display:none;margin-top:10px"></div>
+    </div>
+    <div class="two-r">
+      <div class="sec">
+        <h3>Configured Zones &amp; Lines</h3>
+        <div id="bhv-config" class="out">No analytics configured yet.</div>
+      </div>
+      <div class="sec" style="margin-top:20px">
+        <h3>Recent Behaviour Events</h3>
+        <div id="bhv-events" class="out">No events yet.</div>
       </div>
     </div>
   </div>
@@ -349,9 +428,11 @@ curl http://localhost:8000/stats
 function go(n){
   document.querySelectorAll('.tab').forEach(function(t){t.classList.remove('active')});
   document.querySelectorAll('.pane').forEach(function(p){p.classList.remove('active')});
-  var m={live:0,detect:1,face:2,logs:3,health:4};
+  var m={live:0,detect:1,face:2,logs:3,health:4,behaviour:5};
   document.querySelectorAll('.tab')[m[n]].classList.add('active');
   document.getElementById('p-'+n).classList.add('active');
+  if(n==='behaviour')loadBehaviour();
+  if(n==='logs')loadLogs();
 }
 
 function fmt(s){var h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=Math.floor(s%60);return(h?h+'h ':'')+(m?m+'m ':'')+sc+'s'}
@@ -703,6 +784,99 @@ function doStats(){
 }
 
 /* ========================================
+   BEHAVIOUR
+   ======================================== */
+function renderFoot(fb){
+  document.getElementById('s-tracks').textContent=fb.tracks!=null?fb.tracks:'--';
+  document.getElementById('s-occ').textContent=fb.occupancy!=null?fb.occupancy:'--';
+  document.getElementById('s-foot').textContent=(fb.footfall_in!=null&&fb.footfall_out!=null)?(fb.footfall_in+' / '+fb.footfall_out):'--';
+  document.getElementById('s-loiter').textContent=fb.active_loiterers!=null?fb.active_loiterers:'--';
+}
+function loadBehaviour(){
+  fetch('/behaviour').then(function(r){return r.json()}).then(function(d){
+    var fb=d.footfall||{};
+    var tin=Object.keys(fb).reduce(function(a,k){return a+(fb[k].in||0)},0);
+    var tout=Object.keys(fb).reduce(function(a,k){return a+(fb[k].out||0)},0);
+    var occ=Object.keys(fb).reduce(function(a,k){return a+(fb[k].occupancy||0)},0);
+    document.getElementById('b-occ').textContent=occ;
+    document.getElementById('b-foot').textContent=tin+' / '+tout;
+    document.getElementById('b-loiter').textContent=d.active_loiterers!=null?d.active_loiterers:'--';
+    document.getElementById('b-dwell').textContent=d.dwell_threshold_s!=null?d.dwell_threshold_s+'s':'--';
+    renderFoot({tracks:0,occupancy:occ,footfall_in:tin,footfall_out:tout,active_loiterers:d.active_loiterers});
+
+    if(!d.enabled){document.getElementById('bhv-config').innerHTML='No analytics configured.';return}
+    var cfg='';
+    (d.zones||[]).forEach(function(z){cfg+='<span class="tag object">zone</span> '+z.name+' bbox ['+z.bbox.map(function(v){return v.toFixed(2)}).join(', ')+']\n'});
+    (d.lines||[]).forEach(function(l){cfg+='<span class="tag face">line</span> '+l.name+' p1['+l.p1.map(function(v){return v.toFixed(2)}).join(',')+'] p2['+l.p2.map(function(v){return v.toFixed(2)}).join(',')+'] in-side='+l.inside_side+'\n'});
+    document.getElementById('bhv-config').innerHTML=cfg||'Zones/lines configured.';
+
+    var evts=d.recent_events||[];
+    var h=evts.length?evts.length+' events\n\n':'';
+    evts.forEach(function(e){
+      var t=new Date(e.timestamp*1000).toLocaleTimeString();
+      h+='['+e.kind+'] '+t+' track#'+e.track_id+' ('+e.label+')';
+      if(e.zone_name)h+=' zone='+e.zone_name+' dwell='+e.dwell_s+'s';
+      if(e.line_name)h+=' line='+e.line_name+' '+e.direction+' occ='+e.occupancy;
+      h+='\n';
+    });
+    document.getElementById('bhv-events').innerHTML=h||'No behaviour events yet.';
+    var o=document.getElementById('bhv-out');
+    o.style.display='block';
+    o.innerHTML=JSON.stringify(d,null,2);
+  }).catch(function(e){document.getElementById('bhv-config').innerHTML=''+e});
+}
+function setBehaviourDefaults(){
+  fetch('/behaviour/defaults',{method:'POST'}).then(function(r){return r.json()}).then(function(d){
+    loadBehaviour();
+  }).catch(function(e){alert('Error: '+e)});
+}
+function resetBehaviour(){
+  fetch('/behaviour/reset',{method:'POST'}).then(function(r){return r.json()}).then(function(d){
+    loadBehaviour();
+  }).catch(function(e){alert('Error: '+e)});
+}
+
+/* ========================================
+   NOTIFICATIONS (bell)
+   ======================================== */
+function loadNotifs(){
+  fetch('/notifications?limit=30').then(function(r){return r.json()}).then(function(d){
+    var items=d.items||[],unread=d.unread||0;
+    var badge=document.getElementById('notif-badge');
+    if(unread>0){badge.textContent=unread>99?'99+':unread;badge.style.display='block'}
+    else{badge.style.display='none'}
+    var list=document.getElementById('notif-list');
+    if(!items.length){list.innerHTML='<div class="notif-empty">No notifications</div>';return}
+    var h='';
+    items.forEach(function(n){
+      var t=new Date(n.ts*1000).toLocaleTimeString();
+      h+='<div class="notif-item'+(n.unread?' unread':'')+'">';
+      h+='<span class="sev '+n.severity+'">'+n.kind.toUpperCase()+'</span>';
+      h+='<b>'+n.title+'</b> — '+n.message;
+      h+='<div class="t">'+t+'</div></div>';
+    });
+    list.innerHTML=h;
+  }).catch(function(){});
+}
+function toggleNotifs(ev){
+  if(ev){ev.stopPropagation()}
+  var p=document.getElementById('notif-panel');
+  p.classList.toggle('open');
+  if(p.classList.contains('open'))loadNotifs();
+}
+function markNotifsRead(){
+  fetch('/notifications/read-all',{method:'POST'}).then(function(r){return r.json()}).then(function(){
+    document.getElementById('notif-badge').style.display='none';
+    loadNotifs();
+  }).catch(function(){});
+}
+document.addEventListener('click',function(e){
+  if(e.target.id!=='bell'&&e.target.closest('#notif-panel')===null){
+    document.getElementById('notif-panel').classList.remove('open');
+  }
+});
+
+/* ========================================
    WebSocket
    ======================================== */
 (function(){
@@ -732,7 +906,15 @@ function doStats(){
       var threatBadge=threat!=='none'?'<span style="background:'+
         (threat==='critical'?'#c00':threat==='high'?'#e53935':threat==='medium'?'#fb8c00':'#43a047')+
         ';color:#fff;padding:2px 6px;border-radius:2px;font-size:11px;margin-left:6px">'+threat.toUpperCase()+'</span>':'';
-      ov.innerHTML=m.fps+' FPS | '+n+' detection'+(n!==1?'s':'')+(mt?' | '+mt+' matched':'')+threatBadge;
+      var bx=m.behaviour||null;
+      var bxText='';
+      if(bx){
+        bxText+=' | <span style="color:#fb8c00">occ:'+bx.occupancy+'</span>';
+        bxText+=' tracks:'+bx.tracks;
+        if(bx.active_loiterers>0)bxText+=' <span style="color:#e53935">loiter:'+bx.active_loiterers+'</span>';
+        renderFoot(bx);
+      }
+      ov.innerHTML=m.fps+' FPS | '+n+' detection'+(n!==1?'s':'')+(mt?' | '+mt+' matched':'')+bxText+threatBadge;
     };
     ws.onclose=function(){
       if(_noPipeline)return;
@@ -775,6 +957,19 @@ function doStats(){
       ll.innerHTML=h;
     }).catch(function(){});
   },8000);
+
+  setInterval(function(){
+    fetch('/behaviour').then(function(r){return r.json()}).then(function(d){
+      if(!d.enabled)return;
+      var fb=d.footfall||{};
+      var tin=Object.keys(fb).reduce(function(a,k){return a+(fb[k].in||0)},0);
+      var tout=Object.keys(fb).reduce(function(a,k){return a+(fb[k].out||0)},0);
+      var occ=Object.keys(fb).reduce(function(a,k){return a+(fb[k].occupancy||0)},0);
+      renderFoot({tracks:0,occupancy:occ,footfall_in:tin,footfall_out:tout,active_loiterers:d.active_loiterers});
+    }).catch(function(){});
+  },5000);
+
+  setInterval(loadNotifs,3000);
 })();
 </script>
 </body>

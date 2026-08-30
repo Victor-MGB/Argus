@@ -85,6 +85,7 @@ class Detection:
     embedding: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     match_label: Optional[str] = field(default=None)
     match_similarity: Optional[float] = field(default=None)
+    track_id: Optional[int] = field(default=None, compare=False)
     category: str = field(default=CATEGORY_OBJECT)
     threat_level: str = field(default="none")
     threat_reason: str = field(default="")
@@ -141,6 +142,8 @@ def draw_detections(
         text = f"{det.kind}:{det.label} {det.confidence:.2f}"
         if det.match_label is not None:
             text += f" [{det.match_label} {det.match_similarity:.2f}]"
+        if det.track_id is not None:
+            text += f" #{det.track_id}"
         (tw, th), baseline = cv2.getTextSize(
             text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1
         )

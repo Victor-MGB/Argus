@@ -16,7 +16,22 @@ except ImportError:
     pass
 
 try:
+    from .behaviour import BehaviourAnalytics, CrossingLine
+except ImportError:
+    pass
+
+try:
     from .camera_manager import CameraManager
+except ImportError:
+    pass
+
+try:
+    from .notifications import NotificationStore
+except ImportError:
+    pass
+
+try:
+    from .tracker import SORTTracker, Track
 except ImportError:
     pass
 
@@ -28,7 +43,9 @@ except ImportError:
 __all__ = [
     "AlertManager",
     "AlertRule",
+    "BehaviourAnalytics",
     "CameraManager",
+    "CrossingLine",
     "Detection",
     "DetectionLogger",
     "DetectionPipeline",
@@ -37,9 +54,12 @@ __all__ = [
     "FaceEmbedder",
     "FaceMatch",
     "FrameAcquisition",
+    "NotificationStore",
     "ObjectDetector",
     "PerfLogger",
     "PipelineStats",
+    "SORTTracker",
+    "Track",
     "Watchlist",
     "draw_detections",
 ]

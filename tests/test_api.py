@@ -270,3 +270,134 @@ class TestDetectionToDict:
         d = _detection_to_dict(_make_det())
         assert "match_label" not in d
         assert "match_similarity" not in d
+
+
+def _mock_behaviour_pipeline():
+    class _Pipeline:
+        def __init__(self):
+            self.tracker = None
+            self.behaviour = None
+            self.acquisition = None
+            self.tracks = []
+            self.behaviour_events = []
+            self.stats = PipelineStats()
+    return _Pipeline()
+
+
+# ------------------------------------------------------------------ #
+# behaviour analytics endpoints
+# ------------------------------------------------------------------ #
+
+class TestBehaviourEndpoints:
+    def test_summary_empty(self, client):
+        r = client.get("/behaviour")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["enabled"] is False
+
+    def test_load_defaults(self, client):
+        create_app(pipeline=_mock_behaviour_pipeline())
+        c = TestClient(app)
+        r = c.post("/behaviour/defaults")
+        assert r.status_code == 200
+        body = r.json()["behaviour"]
+        assert body["enabled"] is True
+        assert len(body["zones"]) == 1
+        assert len(body["lines"]) == 1
+
+    def test_load_defaults_twice_idempotent(self, client):
+        create_app(stats=PipelineStats(), pipeline=_mock_behaviour_pipeline())
+        c = TestClient(app)
+        c.post("/behaviour/defaults")
+        r2 = c.post("/behaviour/defaults")
+        body = r2.json()["behaviour"]
+        assert len(body["zones"]) == 1
+        assert len(body["lines"]) == 1
+
+    def test_config_adds_zone_and_line(self, client):
+        create_app(pipeline=_mock_behaviour_pipeline())
+        c = TestClient(app)
+        r = c.post("/behaviour/config", json={
+            "normalized": True,
+            "zones": [{"bbox": [0.0, 0.0, 0.5, 0.5], "name": "corner"}],
+            "lines": [{"p1": [0.5, 0.0], "p2": [0.5, 1.0], "name": "door", "inside_side": -1}],
+        })
+        assert r.status_code == 200
+        body = r.json()["behaviour"]
+        assert body["enabled"] is True
+        assert body["zones"][0]["name"] == "corner"
+        assert body["lines"][0]["name"] == "door"
+
+    def test_config_clears_existing(self, client):
+        create_app(pipeline=_mock_behaviour_pipeline())
+        c = TestClient(app)
+        c.post("/behaviour/config", json={"normalized": True,
+            "zones": [{"bbox": [0.0, 0.0, 0.5, 0.5], "name": "corner"}],
+            "lines": [],
+        })
+        r = c.post("/behaviour/config", json={"normalized": True,
+            "zones": [{"bbox": [0.0, 0.0, 1.0, 1.0], "name": "room"}],
+            "lines": [],
+        })
+        assert [z["name"] for z in r.json()["behaviour"]["zones"]] == ["room"]
+
+    def test_config_pixel_coords_needs_frame_size(self, client):
+        app_ = create_app(pipeline=_mock_behaviour_pipeline())
+        c = TestClient(app_)
+        r = c.post("/behaviour/config", json={"normalized": False,
+            "zones": [{"bbox": [0, 0, 100, 100], "name": "lobby"}],
+            "lines": [],
+        })
+        assert r.status_code == 400
+
+    def test_reset(self, client):
+        create_app(pipeline=_mock_behaviour_pipeline())
+        c = TestClient(app)
+        c.post("/behaviour/defaults")
+        r = c.post("/behaviour/reset")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["ok"] is True
+
+    def test_detection_to_dict_has_track_id(self, client):
+        d = _detection_to_dict(_make_det())
+        assert d["track_id"] is None
+
+
+# ------------------------------------------------------------------ #
+# notifications endpoints
+# ------------------------------------------------------------------ #
+
+class TestNotificationEndpoints:
+    def test_empty(self, client):
+        r = client.get("/notifications")
+        assert r.status_code == 200
+        assert r.json()["items"] == []
+        assert r.json()["unread"] == 0
+
+    def test_push_read_flow(self, client):
+        from argus.notifications import NotificationStore
+        store = NotificationStore()
+        create_app(stats=PipelineStats(), notification_store=store)
+        c = TestClient(app)
+        r1 = c.get("/notifications")
+        assert r1.status_code == 200
+        assert r1.json()["unread"] == 0
+        store.push(title="hello", message="world", kind="test")
+        r2 = c.get("/notifications")
+        assert r2.json()["unread"] == 1
+        item = r2.json()["items"][0]
+        c.post("/notifications/read", json={"ids": [item["id"]]})
+        r3 = c.get("/notifications")
+        assert r3.json()["unread"] == 0
+
+    def test_mark_all_read(self, client):
+        from argus.notifications import NotificationStore
+        store = NotificationStore()
+        store.push(kind="t", title="a")
+        store.push(kind="t", title="b")
+        create_app(stats=PipelineStats(), notification_store=store)
+        c = TestClient(app)
+        r = c.post("/notifications/read-all")
+        assert r.status_code == 200
+        assert store.unread_count() == 0

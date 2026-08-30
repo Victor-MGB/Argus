@@ -230,11 +230,12 @@ class AlertManager:
     Cooldown-based debouncing suppresses alert storms.
     """
 
-    def __init__(self, max_recent: int = 200) -> None:
+    def __init__(self, max_recent: int = 200, store: Optional[Any] = None) -> None:
         self._rules: List[AlertRule] = []
         self._last_fired: Dict[str, float] = {}
         self._recent: List[AlertEvent] = []
         self._max_recent = max_recent
+        self._store = store
 
     def add_rule(self, rule: AlertRule) -> None:
         self._rules.append(rule)
@@ -324,6 +325,12 @@ class AlertManager:
         self._recent.append(event)
         if len(self._recent) > self._max_recent:
             self._recent = self._recent[-self._max_recent:]
+
+        if self._store is not None:
+            try:
+                self._store.push_alert(event)
+            except Exception:
+                pass
 
         if rule.action == AlertAction.CONSOLE:
             self._console(event)
