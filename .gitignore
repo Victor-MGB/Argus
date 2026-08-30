@@ -59,3 +59,6 @@ test_*.mp4
 test_*.avi
 demo.mp4
 data/classes/
+
+# personal prep notes (not for public repo)
+SORVEO_CHAT_PREP.md
